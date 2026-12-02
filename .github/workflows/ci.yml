@@ -1,0 +1,45 @@
+name: Bash Lint & Backup Verification
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  verify-monitor:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 1. Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: 2. Verify Executable Permissions & Shebang
+        run: |
+          chmod +x health_backup.sh
+          head -n 1 health_backup.sh | grep -q '^#!/bin/bash$'
+
+      - name: 3. Static Analysis with ShellCheck
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck
+          shellcheck health_backup.sh
+
+      - name: 4. Run Health Telemetry & Backup Test
+        run: |
+          ./health_backup.sh
+          cat logs/system.log
+          grep -q "CPU Load Average" logs/system.log
+          grep -q "RAM Utilization" logs/system.log
+          grep -q "Root Disk Usage" logs/system.log
+          grep -q "\[SUCCESS\] Backup created at:" logs/system.log
+          tar -tzf backups/backup_*.tar.gz | grep -q "app.conf"
+          tar -tzf backups/backup_*.tar.gz | grep -q "data.csv"
+
+      - name: 5. Verify 7-Day Retention Cleanup (-mtime +7)
+        run: |
+          touch -d "10 days ago" backups/backup_old_test.tar.gz
+          sleep 1
+          ./health_backup.sh
+          tail -n 6 logs/system.log
+          grep -q "\[CLEANUP\] Removed 1 archive(s) older than 7 days." logs/system.log
+          test ! -f backups/backup_old_test.tar.gz
